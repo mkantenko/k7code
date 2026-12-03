@@ -1,7 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -58,6 +60,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly signIn?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -67,7 +70,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
     yield* fs.writeFileString(
       path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
-      "instance-token",
+      input.signIn ?? "instance-token",
     );
   }
   const executablePath = path.join(root, "agy");
@@ -87,7 +90,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
 
 // The fake agy is a POSIX shell script.
 describe("Antigravity usage limits", () => {
-  it.layer(NodeServices.layer)((it) => {
+  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
     it.effect("reads `agy usage --json` with the instance's sign-in", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
@@ -124,6 +127,25 @@ describe("Antigravity usage limits", () => {
             windowDurationMins: 10080,
           },
         ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("identifies a Google account the same way on every machine", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fingerprint = (email: string, refreshToken: string) =>
+          probeWith({
+            script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+            signIn: JSON.stringify({
+              token: { refresh_token: refreshToken },
+              auth_method: "consumer",
+              id_token_email: email,
+            }),
+          }).pipe(Effect.map((limits) => limits.credentialFingerprint));
+        const laptop = yield* fingerprint("someone@example.com", "laptop");
+        expect(laptop).toMatch(/^[0-9a-f]{64}$/);
+        expect(yield* fingerprint("Someone@example.com", "server")).toBe(laptop);
+        expect(yield* fingerprint("other@example.com", "laptop")).not.toBe(laptop);
       }).pipe(Effect.scoped),
     );
 

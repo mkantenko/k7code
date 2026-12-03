@@ -6,7 +6,9 @@ import type {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as DateTime from "effect/DateTime";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -58,6 +60,10 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+
+const decodeSignIn = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.NonEmptyString })),
+);
 
 const WINDOWS: Record<
   string,
@@ -125,6 +131,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const digest = yield* Digest.Digest;
   const caBundlePath = yield* resolveAntigravityCaBundle(
     yield* HostProcess.Platform,
     input.environment,
@@ -137,6 +144,20 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "antigravity-cli",
     "antigravity-oauth-token",
   );
+
+  const withAccountFingerprint = Effect.fn("withAntigravityAccountFingerprint")(function* (
+    limits: ServerProviderUsageLimits,
+    signIn: string,
+  ) {
+    const account = decodeSignIn(signIn);
+    if (limits.unavailable || Option.isNone(account)) return limits;
+    const email = account.value.id_token_email.trim().toLowerCase();
+    const hash = yield* digest.digest(
+      Digest.sha256,
+      new TextEncoder().encode(`antigravity\0${input.authMethod}\0${email}`),
+    );
+    return { ...limits, credentialFingerprint: Hex.encode(hash) };
+  });
 
   const read = Effect.gen(function* () {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -167,6 +188,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
     yield* fs.copyFile(tokenPath, usageTokenPath);
     yield* fs.chmod(usageTokenPath, 0o600);
+    const signIn = yield* fs.readFileString(usageTokenPath);
     const child = yield* spawner.spawn(
       ChildProcess.make(executable.executablePath, ["usage", "--json"], {
         cwd: usageHome,
@@ -184,7 +206,12 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ],
       { concurrency: "unbounded" },
     );
-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
+    if (Number(exitCode) === 0) {
+      return yield* withAccountFingerprint(
+        antigravityUsageOutputToLimits(stdout.text, checkedAt),
+        signIn,
+      );
+    }
     if (/please sign in/i.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,
