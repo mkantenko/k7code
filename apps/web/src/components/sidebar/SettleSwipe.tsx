@@ -34,6 +34,12 @@ const WHEEL_IDLE_MS = 140;
 const SLIDE_MS = 220;
 const COAST_WINDOW_MS = 120;
 
+// Demo only: `?swipe=one` keeps just Settle on this browser, `?swipe=two` brings Snooze back.
+const VARIANT_KEY = "t3code:swipe-demo";
+const requestedVariant = new URLSearchParams(window.location.search).get("swipe");
+if (requestedVariant) window.localStorage.setItem(VARIANT_KEY, requestedVariant);
+const settleOnly = window.localStorage.getItem(VARIANT_KEY) === "one";
+
 type SwipedRow = {
   item: HTMLElement;
   surface: HTMLElement;
@@ -69,7 +75,7 @@ function findSwipedRow(event: WheelEvent): SwipedRow | null {
   const surface = item?.querySelector<HTMLElement>("[data-sidebar-row]");
   const threadRef = parseScopedThreadKey(item?.dataset.threadItem ?? "");
   if (!item || !surface || !threadRef) return null;
-  const canSnooze = item.dataset.settleSwipe === "snooze";
+  const canSnooze = !settleOnly && item.dataset.settleSwipe === "snooze";
   const openAt = canSnooze ? ACTION_WIDTH * 2 : ACTION_WIDTH;
   const settleAt = Math.min(item.clientWidth * SETTLE_WIDTH_RATIO, openAt + SETTLE_OVERSHOOT);
   return { item, surface, threadRef, canSnooze, openAt, settleAt };
