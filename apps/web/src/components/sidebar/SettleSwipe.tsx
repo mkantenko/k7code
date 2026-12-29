@@ -9,10 +9,8 @@ import { createPortal } from "react-dom";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import {
-  isMomentumTail,
   isMouseWheelNotch,
   isVerticalScroll,
-  MOMENTUM_SAMPLE_SIZE,
   SWIPE_AXIS_LOCK_DISTANCE,
 } from "../HistorySwipeNavigation";
 import type { SnoozePreset } from "../Sidebar.snooze";
@@ -21,17 +19,20 @@ import { useDismissSharedTooltip } from "../ui/shared-tooltip";
 import { SnoozeMenuPopup } from "./SnoozeMenuPopup";
 
 const ACTION_WIDTH = 64;
-// The swipe that opens the actions stops there, with only a little give.
-const STOP_GIVE = 14;
-const STOP_GIVE_RATIO = 0.12;
-// The next one moves the row half as far as the fingers, so settling takes a real push.
+// The row catches at the open actions: the fingers travel this far before it moves on.
+const CATCH_TRAVEL = 48;
+const CATCH_GIVE_RATIO = 0.1;
+// From there it moves half as far as the fingers, so settling takes a real push.
 const PUSH_RATIO = 0.5;
+// Pull past the open actions counts at most this fast (px/ms), so a flick cannot reach settling.
+const MAX_PUSH_SPEED = 0.8;
 const SETTLE_OVERSHOOT = 80;
 const SETTLE_WIDTH_RATIO = 0.75;
 const CLOSE_TRAVEL = 20;
 // Browsers do not report when the fingers lift, so a quiet wheel stands in for it.
 const WHEEL_IDLE_MS = 140;
 const SLIDE_MS = 220;
+const COAST_WINDOW_MS = 120;
 
 type SwipedRow = {
   item: HTMLElement;
@@ -43,6 +44,7 @@ type SwipedRow = {
   /** Offset past which letting go settles the thread. */
   settleAt: number;
 };
+type SpeedSample = { time: number; speed: number };
 type Gesture =
   | { kind: "pending"; row: SwipedRow; sumX: number; sumY: number; notchesOnly: boolean }
   | {
@@ -51,7 +53,9 @@ type Gesture =
       startedOpen: boolean;
       /** How far the fingers have pulled the row left, before resistance. */
       pull: number;
-      deltas: number[];
+      samples: SpeedSample[];
+      time: number;
+      coastingSince: number | null;
       travelX: number;
       travelY: number;
     }
@@ -71,16 +75,36 @@ function findSwipedRow(event: WheelEvent): SwipedRow | null {
   return { item, surface, threadRef, canSnooze, openAt, settleAt };
 }
 
-function pullToOffset(row: SwipedRow, pull: number, startedOpen: boolean): number {
+function pullToOffset(row: SwipedRow, pull: number): number {
   const past = pull - row.openAt;
   if (past <= 0) return pull;
-  if (!startedOpen) return row.openAt + Math.min(STOP_GIVE, past * STOP_GIVE_RATIO);
-  return Math.min(row.openAt + past * PUSH_RATIO, row.item.clientWidth);
+  const caught = Math.min(past, CATCH_TRAVEL) * CATCH_GIVE_RATIO;
+  const pushed = Math.max(0, past - CATCH_TRAVEL) * PUSH_RATIO;
+  return Math.min(row.openAt + caught + pushed, row.item.clientWidth);
+}
+
+/**
+ * Whether recent speeds fall along a smooth exponential, as momentum does after the fingers lift.
+ * Fits speed over time because browsers merge wheel events, which makes single deltas jump.
+ */
+function isCoasting(samples: readonly SpeedSample[]): boolean {
+  const last = samples.at(-1);
+  if (samples.length < 4 || !last || last.time - samples[0]!.time < COAST_WINDOW_MS * 0.7) {
+    return false;
+  }
+  if (samples.some(({ speed }) => speed <= 0)) return false;
+  const points = samples.map(({ time, speed }) => ({ x: time - last.time, y: Math.log(speed) }));
+  const meanX = points.reduce((sum, { x }) => sum + x, 0) / points.length;
+  const meanY = points.reduce((sum, { y }) => sum + y, 0) / points.length;
+  const varX = points.reduce((sum, { x }) => sum + (x - meanX) ** 2, 0);
+  const slope = points.reduce((sum, { x, y }) => sum + (x - meanX) * (y - meanY), 0) / varX;
+  const misfit = points.reduce((sum, { x, y }) => sum + (y - meanY - slope * (x - meanX)) ** 2, 0);
+  return slope < -0.001 && slope > -0.015 && Math.sqrt(misfit / points.length) < 0.1;
 }
 
 /**
  * A two-finger trackpad swipe from right to left on a thread row uncovers Snooze and Settle, like a
- * macOS list, and always stops there. A second swipe, well past them, settles the thread.
+ * macOS list, and catches there. Pushing on well past them settles the thread.
  */
 export function SettleSwipe(props: {
   onSettle: (threadRef: ScopedThreadRef) => Promise<void>;
@@ -124,18 +148,16 @@ export function SettleSwipe(props: {
     };
     controls.current = { close, settle: settleRow };
 
-    // `momentum` is travel the fingers did not make, so it can open the actions but not settle.
-    const release = (momentum: number) => {
+    const release = () => {
       if (gesture?.kind === "tracking") {
         const { row, startedOpen, pull } = gesture;
-        const pushed = pullToOffset(row, pull - momentum, startedOpen);
-        if (startedOpen && pushed >= row.settleAt) settleRow(row);
+        if (pullToOffset(row, pull) >= row.settleAt) settleRow(row);
         else rest(row, pull >= (startedOpen ? row.openAt - CLOSE_TRAVEL : row.openAt / 2));
       }
       gesture = { kind: "ignored" };
     };
     const finish = () => {
-      release(0);
+      release();
       gesture = null;
     };
     const cancel = () => {
@@ -185,20 +207,42 @@ export function SettleSwipe(props: {
         dismissHoverCard(row.surface);
         setSnoozeOpen(false);
         const pull = Math.max(0, (startedOpen ? row.openAt : 0) + sumX);
-        gesture = { kind: "tracking", row, startedOpen, pull, deltas: [], travelX, travelY };
+        gesture = {
+          kind: "tracking",
+          row,
+          startedOpen,
+          pull,
+          samples: [],
+          time: event.timeStamp,
+          coastingSince: null,
+          travelX,
+          travelY,
+        };
       } else {
-        if (!moved) return release(0);
+        if (!moved) return release();
         gesture.travelX += Math.abs(event.deltaX);
         gesture.travelY += Math.abs(event.deltaY);
         if (isVerticalScroll(gesture.travelX, gesture.travelY)) return cancel();
-        gesture.pull = Math.max(0, gesture.pull + event.deltaX);
-        gesture.deltas = [...gesture.deltas.slice(1 - MOMENTUM_SAMPLE_SIZE), event.deltaX];
-        if (isMomentumTail(gesture.deltas)) {
-          return release(gesture.deltas.reduce((sum, delta) => sum + delta, 0));
+        const time = event.timeStamp;
+        const elapsed = Math.min(50, Math.max(4, time - gesture.time));
+        gesture.time = time;
+        gesture.samples = [
+          ...gesture.samples.filter((sample) => time - sample.time <= COAST_WINDOW_MS),
+          { time, speed: event.deltaX / elapsed },
+        ];
+        if (isCoasting(gesture.samples)) {
+          // Fingers slowing down can look the same for a moment, so hold still before deciding.
+          gesture.coastingSince ??= time;
+          if (time - gesture.coastingSince > COAST_WINDOW_MS) release();
+          return;
         }
+        gesture.coastingSince = null;
+        const { openAt } = gesture.row;
+        const toOpen = Math.min(event.deltaX, Math.max(0, openAt - gesture.pull));
+        const push = Math.min(event.deltaX - toOpen, MAX_PUSH_SPEED * elapsed);
+        gesture.pull = Math.max(0, gesture.pull + toOpen + push);
       }
-      const { row, pull, startedOpen } = gesture;
-      moveRow(row, pullToOffset(row, pull, startedOpen), true);
+      moveRow(gesture.row, pullToOffset(gesture.row, gesture.pull), true);
     };
     const onPointerDown = (event: PointerEvent) => {
       if (!openRow || !(event.target instanceof Element)) return;

@@ -11,7 +11,7 @@ export const SWIPE_AXIS_LOCK_DISTANCE = 8;
 // it has moved far enough for its direction to be more than noise.
 const SWIPE_HORIZONTAL_DOMINANCE = 2;
 const SWIPE_DOMINANCE_DISTANCE = 30;
-export const MOMENTUM_SAMPLE_SIZE = 5;
+const MOMENTUM_SAMPLE_SIZE = 5;
 const WHEEL_NOTCH_DELTA = 120;
 
 type SwipeBounds = { left: number; top: number; width: number; height: number };
