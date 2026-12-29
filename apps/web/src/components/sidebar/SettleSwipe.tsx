@@ -20,13 +20,13 @@ import { SnoozeMenuPopup } from "./SnoozeMenuPopup";
 
 const ACTION_WIDTH = 64;
 // The row catches at the open actions: the fingers travel this far before it moves on.
-const CATCH_TRAVEL = 48;
+const CATCH_TRAVEL = 24;
 const CATCH_GIVE_RATIO = 0.1;
-// From there it moves half as far as the fingers, so settling takes a real push.
-const PUSH_RATIO = 0.5;
-// Pull past the open actions counts at most this fast (px/ms), so a flick cannot reach settling.
-const MAX_PUSH_SPEED = 0.8;
-const SETTLE_OVERSHOOT = 80;
+// From there it trails the fingers a little, so settling takes a real push.
+const PUSH_RATIO = 0.8;
+// Pull past the open actions counts at most this fast (px/ms), so a light flick stays caught.
+const MAX_PUSH_SPEED = 1.2;
+const SETTLE_OVERSHOOT = 56;
 const SETTLE_WIDTH_RATIO = 0.75;
 const CLOSE_TRAVEL = 20;
 // Browsers do not report when the fingers lift, so a quiet wheel stands in for it.
