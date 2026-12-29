@@ -122,6 +122,7 @@ export function SettleSwipe(props: {
     let gesture: Gesture | null = null;
     let openRow: SwipedRow | null = null;
     let idleTimer: number | undefined;
+    let slideTimer: number | undefined;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     const moveRow = (row: SwipedRow, offset: number, tracking: boolean) => {
@@ -129,6 +130,8 @@ export function SettleSwipe(props: {
       style.transition =
         tracking || reducedMotion.matches ? "none" : `transform ${SLIDE_MS}ms var(--ease-out)`;
       style.transform = offset === 0 ? "" : `translateX(${-offset}px)`;
+      // Out of the pointer's reach, the row drops its own hover Snooze and Settle beside these.
+      style.pointerEvents = "none";
       setReveal({ row, offset, tracking, open: openRow === row });
     };
     const rest = (row: SwipedRow, open: boolean) => {
@@ -136,6 +139,11 @@ export function SettleSwipe(props: {
       row.item.toggleAttribute("data-swipe-open", open);
       if (!open) setSnoozeOpen(false);
       moveRow(row, open ? row.openAt : 0, false);
+      if (open) return;
+      slideTimer = window.setTimeout(() => {
+        const moving = gesture?.kind === "tracking" && gesture.row.surface === row.surface;
+        if (!moving && openRow?.surface !== row.surface) row.surface.style.pointerEvents = "";
+      }, SLIDE_MS);
     };
     const close = () => {
       if (openRow) rest(openRow, false);
@@ -257,9 +265,11 @@ export function SettleSwipe(props: {
     window.addEventListener("keydown", onKeyDown, { capture: true });
     return () => {
       window.clearTimeout(idleTimer);
+      window.clearTimeout(slideTimer);
       const row = gesture?.kind === "tracking" ? gesture.row : openRow;
       row?.item.removeAttribute("data-swipe-open");
       row?.surface.style.removeProperty("transform");
+      row?.surface.style.removeProperty("pointer-events");
       controls.current = null;
       unsubscribeBegin?.();
       unsubscribeEnd?.();
