@@ -4044,7 +4044,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onDragOver={handleThreadDragOver}
               onDragEnd={handleThreadDragEnd}
             >
-              <SettleSwipe onSettle={attemptSettleStable} />
+              <SettleSwipe
+                onSettle={attemptSettleStable}
+                onSnooze={attemptSnooze}
+                timestampFormat={timestampFormat}
+              />
               <SidebarSortableContext
                 items={sidebarListItems}
                 dragging={dragState !== null}

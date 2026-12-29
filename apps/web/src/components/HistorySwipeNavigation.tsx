@@ -108,11 +108,9 @@ function lockSwipeAxis(
   }
   if (hasHorizontalScroller(path)) return { kind: "ignored" };
   const direction = sumX < 0 ? "back" : "forward";
-  // Swiping a thread row this way settles it instead.
-  if (
-    direction === "forward" &&
-    path.some((node) => node instanceof Element && node.matches("[data-settle-swipe]"))
-  ) {
+  // A thread row opens its swipe actions this way, and an open one closes the other way.
+  const rowSwipe = direction === "forward" ? "[data-settle-swipe]" : "[data-swipe-open]";
+  if (path.some((node) => node instanceof Element && node.matches(rowSwipe))) {
     return { kind: "ignored" };
   }
   if (!canNavigateHistory(direction)) return { kind: "ignored" };
