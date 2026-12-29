@@ -6,12 +6,12 @@ import { canNavigateHistory, navigateHistory, type HistoryDirection } from "../n
 
 const SWIPE_TRIGGER_DISTANCE = 120;
 // Movement needed before the gesture picks an axis; first events are often diagonal.
-const SWIPE_AXIS_LOCK_DISTANCE = 8;
+export const SWIPE_AXIS_LOCK_DISTANCE = 8;
 // Vertical scrolls drift sideways, so a swipe's horizontal travel must clearly dominate once
 // it has moved far enough for its direction to be more than noise.
 const SWIPE_HORIZONTAL_DOMINANCE = 2;
 const SWIPE_DOMINANCE_DISTANCE = 30;
-const MOMENTUM_SAMPLE_SIZE = 5;
+export const MOMENTUM_SAMPLE_SIZE = 5;
 const WHEEL_NOTCH_DELTA = 120;
 
 type SwipeBounds = { left: number; top: number; width: number; height: number };
@@ -55,7 +55,7 @@ function readMainContentBounds(): SwipeBounds {
 // Electron cannot tell a wheel from a trackpad, but Chromium's legacy wheelDelta counts wheel
 // notches in multiples of 120, divided by page zoom and truncated (99 for one notch at 120%).
 // A trackpad's pixel deltas can land on a multiple too, but a whole swipe rarely stays on them.
-function isMouseWheelNotch(event: WheelEvent): boolean {
+export function isMouseWheelNotch(event: WheelEvent): boolean {
   const { wheelDeltaX = 0, wheelDeltaY = 0 } = event as WheelEvent & {
     wheelDeltaX?: number;
     wheelDeltaY?: number;
@@ -81,7 +81,7 @@ function hasHorizontalScroller(path: readonly EventTarget[]): boolean {
   return false;
 }
 
-function isVerticalScroll(travelX: number, travelY: number): boolean {
+export function isVerticalScroll(travelX: number, travelY: number): boolean {
   return (
     travelX + travelY >= SWIPE_DOMINANCE_DISTANCE && travelX <= SWIPE_HORIZONTAL_DOMINANCE * travelY
   );
@@ -108,6 +108,13 @@ function lockSwipeAxis(
   }
   if (hasHorizontalScroller(path)) return { kind: "ignored" };
   const direction = sumX < 0 ? "back" : "forward";
+  // Swiping a thread row this way settles it instead.
+  if (
+    direction === "forward" &&
+    path.some((node) => node instanceof Element && node.matches("[data-settle-swipe]"))
+  ) {
+    return { kind: "ignored" };
+  }
   if (!canNavigateHistory(direction)) return { kind: "ignored" };
   return {
     kind: "tracking",

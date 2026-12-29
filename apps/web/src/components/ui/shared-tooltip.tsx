@@ -531,6 +531,12 @@ export function useSharedTooltip(
   };
 }
 
+/** Closes the shared tooltip on a trigger, for a gesture that sends that trigger no press. */
+export function useDismissSharedTooltip(): (anchor: HTMLElement) => void {
+  const api = use(SharedTooltipContext);
+  return (anchor) => api?.dismiss(anchor);
+}
+
 type Handlers = Partial<Record<keyof SharedTooltipTriggerProps, (event: never) => void>>;
 
 /** The trigger's own handlers run first, then the shared tooltip's. */
